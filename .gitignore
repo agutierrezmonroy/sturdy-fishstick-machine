@@ -1,0 +1,9 @@
+.venv/
+data/
+__pycache__/
+*.pdf
+.env
+*.pem
+*.key
+.DS_Store
+results/preds.npz
