@@ -1,0 +1,45 @@
+device=mps  train=71,406  val=22,917
+market val Brier 0.08231
+gru_price  h=32  drop=0.0  params= 4,673  val 0.08204 +/- 0.00002  ens 0.08203  epochs 9.0  4.4s/epoch
+gru_price  h=32  drop=0.2  params= 4,673  val 0.08202 +/- 0.00002  ens 0.08201  epochs 12.7  4.3s/epoch
+gru_price  h=64  drop=0.0  params=15,393  val 0.08203 +/- 0.00002  ens 0.08202  epochs 9.7  4.4s/epoch
+gru_price  h=64  drop=0.2  params=15,393  val 0.08203 +/- 0.00003  ens 0.08201  epochs 10.3  4.4s/epoch
+gru_full   h=32  drop=0.0  params= 4,865  val 0.08204 +/- 0.00001  ens 0.08203  epochs 9.0  4.4s/epoch
+gru_full   h=32  drop=0.2  params= 4,865  val 0.08203 +/- 0.00004  ens 0.08202  epochs 10.7  4.4s/epoch
+gru_full   h=64  drop=0.0  params=15,777  val 0.08204 +/- 0.00002  ens 0.08203  epochs 9.0  4.5s/epoch
+gru_full   h=64  drop=0.2  params=15,777  val 0.08204 +/- 0.00002  ens 0.08203  epochs 9.0  4.4s/epoch
+
+Grid (val only, ensemble of seeds)
+    model  hidden  dropout  params  val_mean  val_sd  val_ensemble  epochs_mean  s_per_epoch  val_minus_market
+gru_price      32      0.0    4673   0.08204 0.00002       0.08203      9.00000      4.43185          -0.00028
+gru_price      32      0.2    4673   0.08202 0.00002       0.08201     12.66667      4.33092          -0.00030
+gru_price      64      0.0   15393   0.08203 0.00002       0.08202      9.66667      4.44809          -0.00029
+gru_price      64      0.2   15393   0.08203 0.00003       0.08201     10.33333      4.43559          -0.00029
+ gru_full      32      0.0    4865   0.08204 0.00001       0.08203      9.00000      4.36758          -0.00028
+ gru_full      32      0.2    4865   0.08203 0.00004       0.08202     10.66667      4.42519          -0.00029
+ gru_full      64      0.0   15777   0.08204 0.00002       0.08203      9.00000      4.46633          -0.00028
+ gru_full      64      0.2   15777   0.08204 0.00002       0.08203      9.00000      4.42447          -0.00028
+
+Picked on val, scored on test:
+{
+ "gru_price": {
+  "hidden": 32,
+  "dropout": 0.2,
+  "val_ensemble": 0.08200971782207489,
+  "test_brier": 0.07611784338951111,
+  "test_minus_market": -0.00017572294746059924,
+  "ci_lo": -0.0003930377980998551,
+  "ci_hi": 6.234558570220288e-05
+ },
+ "gru_full": {
+  "hidden": 32,
+  "dropout": 0.2,
+  "val_ensemble": 0.08202198892831802,
+  "test_brier": 0.0761738047003746,
+  "test_minus_market": -0.00011975757661275566,
+  "ci_lo": -0.00031816292786011934,
+  "ci_hi": 9.502892514318122e-05
+ },
+ "market_test_brier": 0.07629356533288956
+}
+total 1079s
