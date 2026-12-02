@@ -15,23 +15,127 @@ import numpy as np
 import pandas as pd
 import torch
 from torch import nn
+from pathlib import Path
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-D = os.path.join(ROOT, "data", "kalshi_weather_v1")
+# ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# D = os.path.join(ROOT, "data", "kalshi_weather_v1")
+
+DATA_DIR = (Path(__file__).resolve().parent[1] / "data" / "kalshi_weather_v1")
+
+def load_data():
+    windows = np.load(DATA_DIR / "windows.npz")
+    metadata = pd.read_parquet(DATA_DIR / "windows_meta.parquet")
+
+    features = torch.as_tensor(windows["X"])
+
+    probabilities = torch.as_tensor(np.clip(windows["P"], 0.01, 0.99))
+    market_logits = torch.logit(probabilities)
+
+    labels = torch.as_tensor(windows["y"])
+
+    values = metadata["split"].to_numpy()
+    idx = {split: np.flatnonzero(split_names == split)
+           for split in ("train", "val")}
+
+    return features, market_logits, labels, idx
+
+
+def get_device() -> torch.device:
+    if torch.backends.mps.is_available():
+        return torch.device("mps")
+
+    if torch.cuda.is_available():
+        return torch.device("cuda")
+
+    return torch.device("cpu")
+
+def brier_score(probabilities: np.ndarray, labels: np.mdarray) -> float:
+    return float(np.mean((probabilities - labels)**2))
 
 
 class TapeGRU(nn.Module):
     def __init__(self, n_feat=5, hidden=64):
         super().__init__()
+
         self.gru = nn.GRU(n_feat, hidden, batch_first=True)
         self.head = nn.Sequential(nn.Linear(hidden + 1, 32), nn.ReLU(), nn.Linear(32, 1))
+
         nn.init.zeros_(self.head[-1].weight)   # start exactly at the market
         nn.init.zeros_(self.head[-1].bias)
 
-    def forward(self, x, p_logit):
-        _, h = self.gru(x)
+    def forward(self, trades: torch.Tensor, p_logit):
+        _, h = self.gru(trades)
+
         z = torch.cat([h[-1], p_logit[:, None]], dim=1)
+
         return p_logit + self.head(z).squeeze(1)
+
+@torch.no_grad()
+def evaluate(
+    model: nn.Module,
+    features: torch.Tensor,
+    market_logits: torch.Tensor,
+    labels: torch.Tensor,
+    indexes: np.ndarray,
+    device: torch.device,
+    eval_batch_size: int = 4096,
+) -> float:
+    model.eval()
+    predictions = []
+
+    for start in range(0, len(indexes), eval_batch_size):
+        batch_idx = indexes[start : start + eval_batch_size]
+
+        logits = model(features[batch_idx].to(device),
+                       market_logits[batch_idx].to(device),
+                       )
+        predictions.append(torch.sigmoid(logits).cpu())
+    
+    probabilities = torch.cat(predictions).numpy()
+    actual = labels[indexes].numpy()
+
+    return brier_score(probabilities, actual)
+
+
+def train_one_epoch(
+    model: nn.Module,
+    optimizer: torch.optim.Optimizer,
+    loss_function: nn.Module,
+    features: torch.Tensor,
+    market_logits: torch.Tensor,
+    labels: torch.Tensor,
+    indexes: np.ndarray,
+    device: torch.device,
+    batch_size: int,
+    rng: np.random.Generator,
+) -> float:
+    model.train()
+    
+    perm_idx = rng.permutation(indexes)
+    total_loss = 0.0
+    total_examples = 0
+
+    for start in range(0, len(perm_idx), batch_size):
+        batch_idx = perm_idx[start: start + batch_idx]
+
+        batch_features = features[batch_indices].to(device)
+        batch_market_logits = market_logits[batch_indices].to(device)
+        batch_labels = labels[batch_indices].to(device)
+
+        logits = model(batch_features, batch_market_logits)
+        loss = loss_function(logits, batch_labels)
+
+        optimizer.zero_grad()
+        loss.backward()
+        optimizer.step()
+
+        batch_count = len(batch_idx)
+        total_loss += loss.item() * batch_count
+        total_examples += batch_count
+
+    
+    return total_loss/total_examples
+
 
 
 def main(epochs, hidden, batch, lr, seed):
