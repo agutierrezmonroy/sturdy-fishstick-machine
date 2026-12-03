@@ -20,7 +20,7 @@ from pathlib import Path
 # ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # D = os.path.join(ROOT, "data", "kalshi_weather_v1")
 
-DATA_DIR = (Path(__file__).resolve().parent[1] / "data" / "kalshi_weather_v1")
+DATA_DIR = (Path(__file__).resolve().parents[1] / "data" / "kalshi_weather_v1")
 
 def load_data():
     windows = np.load(DATA_DIR / "windows.npz")
@@ -34,7 +34,7 @@ def load_data():
     labels = torch.as_tensor(windows["y"])
 
     values = metadata["split"].to_numpy()
-    idx = {split: np.flatnonzero(split_names == split)
+    idx = {split: np.flatnonzero(values == split)
            for split in ("train", "val")}
 
     return features, market_logits, labels, idx
@@ -49,11 +49,11 @@ def get_device() -> torch.device:
 
     return torch.device("cpu")
 
-def brier_score(probabilities: np.ndarray, labels: np.mdarray) -> float:
+def brier_score(probabilities: np.ndarray, labels: np.ndarray) -> float:
     return float(np.mean((probabilities - labels)**2))
 
 
-class TapeGRU(nn.Module):
+class TparsereGRU(nn.Module):
     def __init__(self, n_feat=5, hidden=64):
         super().__init__()
 
@@ -118,9 +118,9 @@ def train_one_epoch(
     for start in range(0, len(perm_idx), batch_size):
         batch_idx = perm_idx[start: start + batch_idx]
 
-        batch_features = features[batch_indices].to(device)
-        batch_market_logits = market_logits[batch_indices].to(device)
-        batch_labels = labels[batch_indices].to(device)
+        batch_features = features[batch_idx].to(device)
+        batch_market_logits = market_logits[batch_idx].to(device)
+        batch_labels = labels[batch_idx].to(device)
 
         logits = model(batch_features, batch_market_logits)
         loss = loss_function(logits, batch_labels)
@@ -136,60 +136,114 @@ def train_one_epoch(
     
     return total_loss/total_examples
 
+def synchronize(device: torch.device) -> None:
+    if device.type == "mps":
+        torch.mps.synchronize()
 
 
-def main(epochs, hidden, batch, lr, seed):
+def main(
+    epochs: int,
+    hidden_size: int,
+    batch_size: int,
+    learning_rate: float,
+    seed: int,
+) -> None:
     torch.manual_seed(seed)
-    np.random.seed(seed)
-    dev = "mps" if torch.backends.mps.is_available() else ("cuda" if torch.cuda.is_available() else "cpu")
-    w = np.load(os.path.join(D, "windows.npz"))
-    meta = pd.read_parquet(os.path.join(D, "windows_meta.parquet"))
-    X = torch.tensor(w["X"])
-    P = torch.tensor(np.clip(w["P"], 0.01, 0.99))
-    PL = torch.log(P / (1 - P))
-    y = torch.tensor(w["y"])
-    idx = {s: np.where(meta.split.values == s)[0] for s in ("train", "val")}
+    seed_value = np.random.default_rng(seed)
 
-    model = TapeGRU(X.shape[2], hidden).to(dev)
-    n_params = sum(p.numel() for p in model.parameters())
-    opt = torch.optim.Adam(model.parameters(), lr=lr)
-    lossf = nn.BCEWithLogitsLoss()
-    print(f"device={dev}  params={n_params:,}  train={len(idx['train']):,}  val={len(idx['val']):,}")
+    device = get_device()
+    features, market_logits, labels, indexes = load_data()
+    
+    model = TparsereGRU(features.shape[2], hidden_size).to(device)
+    parameter_count = sum(parameter.numel()
+                          for parameter in model.parameter())
+    optimizer = torch.optim.Adam(model.parameters(), lr=learning_rate)
+    loss_function = nn.BCEWithLogitsLoss()
 
-    def evaluate(ix):
-        model.eval()
-        out = []
-        with torch.no_grad():
-            for i in range(0, len(ix), 4096):
-                b = ix[i:i + 4096]
-                out.append(torch.sigmoid(model(X[b].to(dev), PL[b].to(dev))).cpu())
-        p = torch.cat(out).numpy()
-        return float(np.mean((p - y[ix].numpy()) ** 2))
+    print(f"device={device} " f"params={parameter_count:,} "f"train={len(indexes['train']):,} "f"val={len(indexes['val']):,}")
 
-    print(f"epoch 0  val Brier {evaluate(idx['val']):.4f}  (= market baseline)")
-    for ep in range(1, epochs + 1):
-        model.train()
-        t0 = time.time()
-        perm = np.random.permutation(idx["train"])
-        for i in range(0, len(perm), batch):
-            b = perm[i:i + batch]
-            loss = lossf(model(X[b].to(dev), PL[b].to(dev)), y[b].to(dev))
-            opt.zero_grad()
-            loss.backward()
-            opt.step()
-        if dev == "mps":
-            torch.mps.synchronize()
-        dt = time.time() - t0
-        print(f"epoch {ep}  train loss {loss.item():.4f}  val Brier {evaluate(idx['val']):.4f}  "
-              f"epoch time {dt:.1f}s")
+    baseline = evaluate(model, features, market_logits, labels, indexes["val"], device)
+    print(f"epoch 0  val Brier {baseline:.4f}  (= market baseline)")
+
+    for epoch in range(1, epochs + 1):
+        start_time = time.perf_counter()
+
+        train_loss = train_one_epoch(
+            model,
+            optimizer,
+            loss_function,
+            features,
+            market_logits,
+            labels,
+            indexes["train"],
+            device,
+            batch_size,
+            seed_value
+        )
+
+        synchronize(device)
+
+        validation = evaluate(model, features, market_logits, labels, indexes["val"], device)
+        elapsed = time.perf_counter() - start_time
+        print(f"epoch {epoch}  train loss {train_loss:.4f}  val Brier {validation:.4f}  "f"epoch time {elapsed:.1f}s")
+
+
+
+
+
+
+# def main(epochs, hidden, batch, lr, seed):
+    # torch.manual_seed(seed)
+    # np.random.seed(seed)
+    # dev = "mps" if torch.backends.mps.is_available() else ("cuda" if torch.cuda.is_available() else "cpu")
+    # w = np.load(os.path.join(D, "windows.npz"))
+    # meta = pd.read_parquet(os.path.join(D, "windows_meta.parquet"))
+    # X = torch.tensor(w["X"])
+    # P = torch.tensor(np.clip(w["P"], 0.01, 0.99))
+    # PL = torch.log(P / (1 - P))
+    # y = torch.tensor(w["y"])
+    # idx = {s: np.where(meta.split.values == s)[0] for s in ("train", "val")}
+
+    # model = TparsereGRU(X.shparsere[2], hidden).to(dev)
+    # n_params = sum(p.numel() for p in model.parameters())
+    # opt = torch.optim.Adam(model.parameters(), lr=lr)
+    # lossf = nn.BCEWithLogitsLoss()
+    # print(f"device={dev}  params={n_params:,}  train={len(idx['train']):,}  val={len(idx['val']):,}")
+
+    # def evaluate(ix):
+    #     model.eval()
+    #     out = []
+    #     with torch.no_grad():
+    #         for i in range(0, len(ix), 4096):
+    #             b = ix[i:i + 4096]
+    #             out.parserpend(torch.sigmoid(model(X[b].to(dev), PL[b].to(dev))).cpu())
+    #     p = torch.cat(out).numpy()
+    #     return float(np.mean((p - y[ix].numpy()) ** 2))
+
+    # print(f"epoch 0  val Brier {evaluate(idx['val']):.4f}  (= market baseline)")
+    # for ep in range(1, epochs + 1):
+    #     model.train()
+    #     t0 = time.time()
+    #     perm = np.random.permutation(idx["train"])
+    #     for i in range(0, len(perm), batch):
+    #         b = perm[i:i + batch]
+    #         loss = lossf(model(X[b].to(dev), PL[b].to(dev)), y[b].to(dev))
+    #         opt.zero_grad()
+    #         loss.backward()
+    #         opt.step()
+    #     if dev == "mps":
+    #         torch.mps.synchronize()
+    #     dt = time.time() - t0
+    #     print(f"epoch {ep}  train loss {loss.item():.4f}  val Brier {evaluate(idx['val']):.4f}  "
+    #           f"epoch time {dt:.1f}s")
 
 
 if __name__ == "__main__":
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--epochs", type=int, default=1)
-    ap.add_argument("--hidden", type=int, default=64)
-    ap.add_argument("--batch", type=int, default=256)
-    ap.add_argument("--lr", type=float, default=1e-3)
-    ap.add_argument("--seed", type=int, default=0)
-    a = ap.parse_args()
-    main(a.epochs, a.hidden, a.batch, a.lr, a.seed)
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--epochs", type=int, default=1)
+    parser.add_argument("--hidden", type=int, default=64)
+    parser.add_argument("--batch", type=int, default=256)
+    parser.add_argument("--lr", type=float, default=1e-3)
+    parser.add_argument("--seed", type=int, default=0)
+    args = parser.parse_args()
+    main(args.epochs, args.hidden, args.batch, args.lr, args.seed)
