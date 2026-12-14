@@ -1,0 +1,26 @@
+{
+ "trading_gru_price": {
+  "n_test_examples": 35686,
+  "n_bets": 11586,
+  "pct_bets": 32.46651347867511,
+  "mean_profit_per_contract": 0.005889004028892437,
+  "ci95": [
+   -0.003839082874082505,
+   0.0150210542357426
+  ],
+  "mean_abs_model_minus_price": 0.01140919925907615,
+  "median_fee": 0.01
+ },
+ "trading_gru_full": {
+  "n_test_examples": 35686,
+  "n_bets": 12606,
+  "pct_bets": 35.32477722356106,
+  "mean_profit_per_contract": 0.002145803663805744,
+  "ci95": [
+   -0.007674874232646344,
+   0.011542551617531864
+  ],
+  "mean_abs_model_minus_price": 0.012760054122615662,
+  "median_fee": 0.01
+ }
+}

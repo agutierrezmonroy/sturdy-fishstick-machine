@@ -45,6 +45,7 @@ python src/experiment.py      # all models, val + test, writes results/
 python src/make_charts.py     # charts in results/
 python src/grid.py            # hidden size x dropout grid, picked on val
 python src/trade_frequency.py # how much time the 64-trade windows cover
+python src/error_analysis.py  # learning curves, calibration, by-city errors, trading-fee check
 ```
 
 Training runs on a MacBook GPU (MPS) at about 4-5 s per epoch for the GRU. It also
@@ -62,6 +63,12 @@ src/experiment.py      main experiment
 src/make_charts.py     charts for the presentation/report
 src/grid.py            hidden 32/64 x dropout 0/0.2 grid for both GRUs
 src/trade_frequency.py how many hours the last 64 trades span
+src/error_analysis.py  figures for the report + fee check (from saved results, no retraining)
+results/               all numbers quoted in the report
+figures/               figures used in report.md
 proposal.md            project proposal
-report.md              final report
+report.md / report.pdf final report (make compile-report)
 ```
+
+The `data/` folder and the old summer trading bot (`legacy_bot/`) are not included in the
+submitted zip. The bot is only mentioned as motivation in the report.
